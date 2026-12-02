@@ -98,12 +98,18 @@
   .card h2 { margin:0 0 8px; font-size:16px; }
   .card p { margin:0 0 10px; color:var(--mute); font-size:14px; }
   label { display:block; font-size:13px; color:var(--mute); margin-bottom:8px; }
-  input[type=text], input[type=date] { display:block; width:100%; font:inherit; font-size:17px; padding:10px; margin-top:3px; border:2px solid var(--line); border-radius:10px; user-select:text; -webkit-user-select:text; }
+  .mcard { background:#fff; border-radius:12px; border-left:8px solid var(--accent); padding:10px 12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(20,40,70,.14); }
+  .mtop { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .mtop b { font-size:17px; } .mnet { font-weight:800; font-size:20px; color:var(--ok); } .mnet small { font-size:14px; color:var(--mute); font-weight:700; } .mnet.neg { color:var(--bad); }
+  .mgrid { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; margin-top:6px; font-size:14px; color:var(--mute); }
+  .mgrid b { color:var(--ink); } .mgrid small { color:var(--mute); }
+  .mtotal { background:#E8EEF5; border-left-color:var(--navy); }
+  input[type=text], input[type=date], input[type=number] { display:block; width:100%; font:inherit; font-size:17px; padding:10px; margin-top:3px; border:2px solid var(--line); border-radius:10px; user-select:text; -webkit-user-select:text; }
   .btn { display:block; width:100%; min-height:48px; margin-top:8px; border:0; border-radius:12px; background:var(--navy); color:#fff; font-weight:700; }
   .btn.alt { background:#E8EEF5; color:var(--navy); } .btn.danger { background:#FBE3E3; color:var(--bad); }
   input[type=file] { margin-top:8px; font-size:14px; }
 
-  #tabs { position:fixed; left:0; right:0; bottom:0; z-index:10; display:grid; grid-template-columns:repeat(3,1fr);
+  #tabs { position:fixed; left:0; right:0; bottom:0; z-index:10; display:grid; grid-template-columns:repeat(4,1fr);
           background:#fff; border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
   #tabs button { background:none; border:0; min-height:60px; font-weight:700; font-size:13px; color:var(--mute); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; }
   #tabs button span { font-size:22px; line-height:1; }
@@ -140,6 +146,16 @@
     </div>
   </section>
 
+  <section id="view-month" hidden>
+    <div class="pagehead"><button id="prevMonth" aria-label="Previous month">&lsaquo;</button><span id="monthLabel"></span><button id="nextMonth" aria-label="Next month">&rsaquo;</button></div>
+    <div class="wrap">
+      <div id="monthCards"></div>
+      <p id="monthNote" style="color:#8A6A00;font-size:13px;margin:8px 0 0"></p>
+      <p style="color:#66758A;font-size:13px;margin:8px 0 0">Net = earned + perfect-week bonus &minus; penalties &minus; stars spent. A perfect week (Mon&ndash;Sun, no yellows or reds) counts in the month its Sunday falls in. A month never pays below $0.</p>
+      <button class="btn alt" id="exportMonth">Download this month (CSV)</button>
+    </div>
+  </section>
+
   <section id="view-more" hidden>
     <div class="pagehead"><span>Settings &amp; export</span></div>
     <div class="wrap">
@@ -148,6 +164,12 @@
         <p>Stored only on this device.</p>
         <div id="nameInputs"></div>
         <button class="btn" id="saveNames">Save names</button>
+      </div>
+      <div class="card">
+        <h2>Rewards</h2>
+        <p>Used on the Month tab. Change these any time; past months are recalculated with the new values.</p>
+        <label>Perfect Week bonus (stars)<input type="number" id="pwInput" min="0" max="99" step="1" inputmode="numeric"></label>
+        <label>Dollars per star<input type="number" id="rateInput" min="0" max="100" step="0.05" inputmode="decimal"></label>
       </div>
       <div class="card">
         <h2>Clean-day stars</h2>
@@ -202,6 +224,7 @@
 <nav id="tabs">
   <button id="tab-today" class="on"><span>&#9733;</span>Today</button>
   <button id="tab-week"><span>&#9638;</span>Week</button>
+  <button id="tab-month"><span>&#36;</span>Month</button>
   <button id="tab-more"><span>&#9881;</span>More</button>
 </nav>
 

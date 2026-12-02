@@ -11,6 +11,9 @@ const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TYPE_LABEL = { s: 'Star', y: 'Yellow', r: 'Red', b: 'Stars spent', w: 'Chores & schoolwork star' };
 const KINDS = ['s', 'y', 'r', 'b', 'w'];
+const DEFAULT_PW = 3;       // Perfect Week bonus (stars) - editable in settings
+const DEFAULT_RATE = 0.5;   // dollars per star - editable in settings
+const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // ---------------------------------------------------------------- pure helpers (also used by tests)
 const pad = n => String(n).padStart(2, '0');
@@ -56,6 +59,56 @@ function cleanStar(idx, child, key, start, today) {
 }
 // Stars a child earned that day: taps + chores/schoolwork star + clean-day star (before penalties/buyback)
 const starsEarned = (x, clean) => x.s + x.w + (clean ? 1 : 0);
+
+// ---- monthly totals ---------------------------------------------------------------------------------
+const pwOf = s => (Number.isFinite(s.pw) && s.pw >= 0) ? s.pw : DEFAULT_PW;
+const rateOf = s => (Number.isFinite(s.rate) && s.rate >= 0) ? s.rate : DEFAULT_RATE;
+function monthDays(ym) {
+  const [y, m] = ym.split('-').map(Number), n = new Date(y, m, 0).getDate(), out = [];
+  for (let i = 1; i <= n; i++) out.push(ym + '-' + pad(i));
+  return out;
+}
+function addMonths(ym, n) {
+  const [y, m] = ym.split('-').map(Number), d = new Date(y, m - 1 + n, 1);
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+}
+// Net stars per child for a calendar month ('YYYY-MM'):
+//   earned (taps + chores + clean-day) + perfect-week bonus - penalties - stars spent on buyback.
+// A Perfect Week is Mon-Sun, finished (its Sunday is before today), entirely on/after the start date, with
+// no yellows or reds on any day. It counts in the month its Sunday falls in.
+function monthSummary(state, ym, today) {
+  today = today || dayKey(Date.now());
+  const idx = buildIndex(state.log), start = startKey(state), pw = pwOf(state), rate = rateOf(state);
+  const days = monthDays(ym);
+  return state.names.map((name, c) => {
+    const t = { name, taps: 0, chores: 0, clean: 0, penalty: 0, spent: 0, perfect: 0 };
+    for (const d of days) {
+      const x = getDay(idx, c, d);
+      t.taps += x.s; t.chores += x.w; t.penalty += penalty(x); t.spent += x.b;
+      if (cleanStar(idx, c, d, start, today)) t.clean++;
+      if (parseKey(d).getDay() === 0 && start && d < today) {
+        let ok = true;
+        for (let i = 0; i < 7 && ok; i++) {
+          const wd = addDays(d, -i);
+          if (wd < start || gross(getDay(idx, c, wd)) > 0) ok = false;
+        }
+        if (ok) t.perfect++;
+      }
+    }
+    t.earned = t.taps + t.chores + t.clean;
+    t.bonus = t.perfect * pw;
+    t.net = t.earned + t.bonus - t.penalty - t.spent;
+    t.cash = Math.max(0, t.net) * rate;        // a month never pays out below $0
+    return t;
+  });
+}
+function monthCsv(state, ym, today) {
+  const rows = [['Month', 'Child', 'Tapped stars', 'Chores stars', 'Clean-day stars', 'Earned', 'Perfect weeks',
+    'Perfect-week bonus', 'Penalty', 'Stars spent', 'Net stars', 'Payout ($)']];
+  monthSummary(state, ym, today).forEach(t => rows.push([ym, t.name, t.taps, t.chores, t.clean, t.earned, t.perfect,
+    t.bonus, -t.penalty, -t.spent, t.net, t.cash.toFixed(2)]));
+  return toCsv(rows);
+}
 
 // Tablet fun-apps: lost after 2+ net demerits two days in a row, until the next clean day.
 function tabletLost(idx, child, key) {
@@ -119,12 +172,14 @@ function logCsv(state) {
 function validState(s) {
   return s && Array.isArray(s.names) && s.names.length === 6 && Array.isArray(s.log) &&
     s.log.every(e => e && Number.isFinite(e.t) && e.c >= 0 && e.c < 6 && KINDS.includes(e.k)) &&
-    (s.start === undefined || s.start === null || /^\d{4}-\d{2}-\d{2}$/.test(s.start));
+    (s.start === undefined || s.start === null || /^\d{4}-\d{2}-\d{2}$/.test(s.start)) &&
+    [s.pw, s.rate].every(v => v === undefined || v === null || (Number.isFinite(v) && v >= 0));
 }
 
 if (typeof module !== 'undefined') {
   module.exports = { dayKey, addDays, mondayOf, buildIndex, getDay, gross, net, penalty, tabletLost,
-    hintsFor, dailyCsv, logCsv, validState, startKey, cleanStar, starsEarned, FREE, PENALTY };
+    hintsFor, dailyCsv, logCsv, validState, startKey, cleanStar, starsEarned, monthSummary, monthCsv,
+    addMonths, pwOf, rateOf, FREE, PENALTY };
 }
 
 // ================================================================ UI (browser only)
@@ -135,6 +190,7 @@ if (typeof document !== 'undefined') {
   let state = load();
   let viewKey = todayKey();
   let weekKey = mondayOf(viewKey);
+  let monthKey = viewKey.slice(0, 7);
   let sheetChild = null;
   let tab = 'today';
   let installEvt = null;
@@ -280,7 +336,31 @@ if (typeof document !== 'undefined') {
     }).join('');
   }
 
+  const money = x => '$' + x.toFixed(2);
+  function renderMonth() {
+    const cur = todayKey().slice(0, 7), [y, m] = monthKey.split('-').map(Number);
+    $('monthLabel').textContent = MONTH_FULL[m - 1] + ' ' + y;
+    $('nextMonth').disabled = monthKey >= cur;
+    $('monthNote').textContent = monthKey === cur ? 'This month is still in progress: clean-day stars and perfect weeks are added as days finish.' : '';
+    const rows = monthSummary(state, monthKey), pw = pwOf(state);
+    let net = 0, cash = 0;
+    $('monthCards').innerHTML = rows.map((t, c) => {
+      net += t.net; cash += t.cash;
+      return '<div class="mcard" style="--accent:' + COLORS[c] + '">' +
+        '<div class="mtop"><b>' + esc(t.name) + '</b><span class="mnet' + (t.net < 0 ? ' neg' : '') + '">' + t.net + ' ★ <small>= ' + money(t.cash) + '</small></span></div>' +
+        '<div class="mgrid">' +
+        '<span>Earned</span><span><b>' + t.earned + '</b> <small>(' + t.clean + ' clean · ' + t.chores + ' chores · ' + t.taps + ' taps)</small></span>' +
+        '<span>Perfect weeks</span><span><b>+' + t.bonus + '</b> <small>(' + t.perfect + ' × ' + pw + ')</small></span>' +
+        '<span>Penalties</span><span><b>' + (t.penalty ? '−' + t.penalty : '0') + '</b></span>' +
+        '<span>Spent on buyback</span><span><b>' + (t.spent ? '−' + t.spent : '0') + '</b></span>' +
+        '</div></div>';
+    }).join('') +
+      '<div class="mcard mtotal"><div class="mtop"><b>All children</b><span class="mnet">' + net + ' ★ <small>= ' + money(cash) + '</small></span></div></div>';
+  }
+
   function renderMore() {
+    $('pwInput').value = pwOf(state);
+    $('rateInput').value = rateOf(state).toFixed(2);
     $('nameInputs').innerHTML = state.names.map((n, i) =>
       '<label>Child ' + (i + 1) + '<input type="text" data-i="' + i + '" value="' + esc(n) + '" maxlength="20" autocomplete="off"></label>').join('');
     $('installBtn').hidden = !installEvt;
@@ -294,16 +374,18 @@ if (typeof document !== 'undefined') {
   function renderAll() {
     renderDateBar(); renderTiles(); renderSheet();
     if (tab === 'week') renderWeek();
+    if (tab === 'month') renderMonth();
   }
 
   function setTab(t) {
     tab = t;
-    ['today', 'week', 'more'].forEach(v => {
+    ['today', 'week', 'month', 'more'].forEach(v => {
       $('view-' + v).hidden = v !== t;
       $('tab-' + v).classList.toggle('on', v === t);
     });
     $('datebar').hidden = t !== 'today';
     if (t === 'week') { weekKey = mondayOf(viewKey); renderWeek(); }
+    if (t === 'month') { monthKey = todayKey().slice(0, 7); renderMonth(); }
     if (t === 'more') renderMore();
     if (t === 'today') renderAll();
     window.scrollTo(0, 0);
@@ -327,7 +409,7 @@ if (typeof document !== 'undefined') {
     $('prevDay').onclick = () => { viewKey = addDays(viewKey, -1); renderAll(); };
     $('nextDay').onclick = () => { if (viewKey < todayKey()) { viewKey = addDays(viewKey, 1); renderAll(); } };
     $('dateLabel').onclick = () => { viewKey = todayKey(); renderAll(); };
-    ['today', 'week', 'more'].forEach(v => $('tab-' + v).onclick = () => setTab(v));
+    ['today', 'week', 'month', 'more'].forEach(v => $('tab-' + v).onclick = () => setTab(v));
 
     $('btnS').onclick = () => { addEntry(sheetChild, 's'); toast(state.names[sheetChild] + '  +1 ★'); };
     $('btnY').onclick = () => { addEntry(sheetChild, 'y'); toast(state.names[sheetChild] + '  +1 Yellow'); };
@@ -348,6 +430,21 @@ if (typeof document !== 'undefined') {
     $('btnDone').onclick = closeSheet;
     $('backdrop').onclick = closeSheet;
 
+    $('prevMonth').onclick = () => { monthKey = addMonths(monthKey, -1); renderMonth(); };
+    $('nextMonth').onclick = () => { if (monthKey < todayKey().slice(0, 7)) { monthKey = addMonths(monthKey, 1); renderMonth(); } };
+    $('exportMonth').onclick = () => download('tally-month-' + monthKey + '.csv', monthCsv(state, monthKey), 'text/csv');
+    $('pwInput').onchange = ev => {
+      const v = parseInt(ev.target.value, 10);
+      if (Number.isFinite(v) && v >= 0 && v <= 99) { state.pw = v; save(); toast('Perfect Week bonus: ' + v + ' ★'); }
+      else toast('Enter a whole number from 0 to 99');
+      renderMore(); renderAll();
+    };
+    $('rateInput').onchange = ev => {
+      const v = parseFloat(ev.target.value);
+      if (Number.isFinite(v) && v >= 0 && v <= 100) { state.rate = Math.round(v * 100) / 100; save(); toast('Value per star: ' + money(state.rate)); }
+      else toast('Enter an amount from 0 to 100');
+      renderMore(); renderAll();
+    };
     $('prevWeek').onclick = () => { weekKey = addDays(weekKey, -7); renderWeek(); };
     $('nextWeek').onclick = () => { if (addDays(weekKey, 7) <= todayKey()) { weekKey = addDays(weekKey, 7); renderWeek(); } };
 
@@ -374,7 +471,8 @@ if (typeof document !== 'undefined') {
           const s = JSON.parse(rd.result);
           if (!validState(s)) throw new Error('bad');
           if (!confirm('Replace everything in the app with this backup (' + s.log.length + ' entries)?')) return;
-          state = { names: s.names, named: true, log: s.log, start: s.start || null }; save(); renderAll(); renderMore(); toast('Backup restored');
+          state = { names: s.names, named: true, log: s.log, start: s.start || null,
+            pw: s.pw === undefined ? null : s.pw, rate: s.rate === undefined ? null : s.rate }; save(); renderAll(); renderMore(); toast('Backup restored');
         } catch (e) { alert('That file is not a valid backup.'); }
       };
       rd.readAsText(f); ev.target.value = '';
