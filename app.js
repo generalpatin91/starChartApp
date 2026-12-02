@@ -9,7 +9,8 @@ const DEFAULT_NAMES = ['Child 1', 'Child 2', 'Child 3', 'Child 4', 'Child 5', 'C
 const COLORS = ['#3A7BD5', '#2E8B57', '#8B5A2B', '#7B2D8B', '#C0392B', '#D68910'];
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const TYPE_LABEL = { s: 'Star', y: 'Yellow', r: 'Red', b: 'Stars spent' };
+const TYPE_LABEL = { s: 'Star', y: 'Yellow', r: 'Red', b: 'Stars spent', w: 'Chores & schoolwork star' };
+const KINDS = ['s', 'y', 'r', 'b', 'w'];
 
 // ---------------------------------------------------------------- pure helpers (also used by tests)
 const pad = n => String(n).padStart(2, '0');
@@ -27,7 +28,7 @@ function timeLabel(ms) {
   h = h % 12 || 12; return h + ':' + pad(d.getMinutes()) + ' ' + ap;
 }
 
-const zero = () => ({ s: 0, y: 0, r: 0, b: 0 });
+const zero = () => ({ s: 0, y: 0, r: 0, b: 0, w: 0 });
 function buildIndex(log) {
   const idx = {};
   for (const e of log) {
@@ -42,6 +43,19 @@ const getDay = (idx, c, k) => (idx[c] && idx[c][k]) || zero();
 const gross = c => c.y + 2 * c.r;                          // Yellow + 2 x Red
 const net = c => Math.max(0, gross(c) - c.b);               // after star buyback
 const penalty = c => Math.max(0, net(c) - FREE) * PENALTY;  // stars lost for extra demerits
+
+// Clean-day star: worked out, not stored. A day earns it when it is over (before today), on or after the
+// cycle start, and had no yellows or reds. Add a forgotten yellow to a past day and the star disappears.
+function startKey(state) {
+  if (state.start) return state.start;
+  if (!state.log.length) return null;
+  return dayKey(Math.min(...state.log.map(e => e.t)));
+}
+function cleanStar(idx, child, key, start, today) {
+  return key < today && (!start || key >= start) && gross(getDay(idx, child, key)) === 0;
+}
+// Stars a child earned that day: taps + chores/schoolwork star + clean-day star (before penalties/buyback)
+const starsEarned = (x, clean) => x.s + x.w + (clean ? 1 : 0);
 
 // Tablet fun-apps: lost after 2+ net demerits two days in a row, until the next clean day.
 function tabletLost(idx, child, key) {
@@ -78,13 +92,18 @@ function hintsFor(idx, child, key) {
 function csvEscape(v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function toCsv(rows) { return rows.map(r => r.map(csvEscape).join(',')).join('\r\n') + '\r\n'; }
 
-function dailyCsv(state, fromKey, toKey) {
-  const idx = buildIndex(state.log);
-  const rows = [['Date', 'Day', 'Child', 'Stars', 'Yellow', 'Red', 'Stars spent', 'Net demerits']];
+// First 8 columns are unchanged for the Excel tracker (Stars = taps + chores star). The clean-day star is
+// listed separately in the last column because the Excel tracker adds that one itself on "Done" days.
+function dailyCsv(state, fromKey, toKey, today) {
+  today = today || dayKey(Date.now());
+  const idx = buildIndex(state.log), start = startKey(state);
+  const rows = [['Date', 'Day', 'Child', 'Stars', 'Yellow', 'Red', 'Stars spent', 'Net demerits',
+    'Chores star (already in Stars)', 'Clean-day star (NOT in Stars)']];
   for (let d = fromKey; d <= toKey; d = addDays(d, 1)) {
     for (let c = 0; c < state.names.length; c++) {
       const x = getDay(idx, c, d);
-      rows.push([d, DOW[parseKey(d).getDay()], state.names[c], x.s, x.y, x.r, x.b, net(x)]);
+      rows.push([d, DOW[parseKey(d).getDay()], state.names[c], x.s + x.w, x.y, x.r, x.b, net(x),
+        x.w, cleanStar(idx, c, d, start, today) ? 1 : 0]);
     }
   }
   return toCsv(rows);
@@ -99,12 +118,13 @@ function logCsv(state) {
 
 function validState(s) {
   return s && Array.isArray(s.names) && s.names.length === 6 && Array.isArray(s.log) &&
-    s.log.every(e => e && Number.isFinite(e.t) && e.c >= 0 && e.c < 6 && 'syrb'.includes(e.k));
+    s.log.every(e => e && Number.isFinite(e.t) && e.c >= 0 && e.c < 6 && KINDS.includes(e.k)) &&
+    (s.start === undefined || s.start === null || /^\d{4}-\d{2}-\d{2}$/.test(s.start));
 }
 
 if (typeof module !== 'undefined') {
   module.exports = { dayKey, addDays, mondayOf, buildIndex, getDay, gross, net, penalty, tabletLost,
-    hintsFor, dailyCsv, logCsv, validState, FREE, PENALTY };
+    hintsFor, dailyCsv, logCsv, validState, startKey, cleanStar, starsEarned, FREE, PENALTY };
 }
 
 // ================================================================ UI (browser only)
@@ -174,20 +194,31 @@ if (typeof document !== 'undefined') {
     if (!isToday) $('goToday').onclick = () => { viewKey = todayKey(); renderAll(); };
   }
 
+  // Clean-day note for a child/day: earned (past day) or still possible (today). Returns [level, text] or null.
+  function cleanNote(idx, c, key) {
+    const today = todayKey();
+    if (cleanStar(idx, c, key, startKey(state), today)) return ['ok', 'Clean day +1 ★'];
+    if (key === today && gross(getDay(idx, c, key)) === 0) return ['ok', 'Clean so far – ★ at midnight'];
+    return null;
+  }
+
   function renderTiles() {
-    const idx = buildIndex(state.log);
+    const idx = buildIndex(state.log), start = startKey(state), today = todayKey();
     $('tiles').innerHTML = state.names.map((name, c) => {
       const x = getDay(idx, c, viewKey), g = gross(x), n = net(x);
-      const hs = hintsFor(idx, c, viewKey);
+      const hs = hintsFor(idx, c, viewKey), cn = cleanNote(idx, c, viewKey);
       const level = g >= 5 || hs.some(h => h[0] === 'bad') ? 'bad' : n >= 2 ? 'warn' : '';
-      const hintHtml = hs.length
-        ? hs.map(h => '<div class="hint ' + h[0] + '">' + esc(h[1]) + '</div>').join('')
-        : '<div class="hint ok">' + (g === 0 ? 'Clean so far' : 'No consequences') + '</div>';
+      const all = hs.concat(cn ? [cn] : []);
+      const hintHtml = all.length
+        ? all.map(h => '<div class="hint ' + h[0] + '">' + esc(h[1]) + '</div>').join('')
+        : '<div class="hint ok">No consequences</div>';
+      const stars = starsEarned(x, cleanStar(idx, c, viewKey, start, today));
       return '<button class="tile ' + level + '" data-c="' + c + '" style="--accent:' + COLORS[c] + '">' +
         '<div class="tname">' + esc(name) + '</div>' +
-        '<div class="chips"><span class="chip s">★ ' + x.s + '</span><span class="chip y">Y ' + x.y +
+        '<div class="chips"><span class="chip s">★ ' + stars + '</span><span class="chip y">Y ' + x.y +
         '</span><span class="chip r">R ' + x.r + '</span></div>' +
         '<div class="dem">Demerits: <b>' + n + '</b>' + (x.b ? ' <small>(' + g + ' − ' + x.b + ' spent)</small>' : '') + '</div>' +
+        '<div class="chore ' + (x.w ? 'done' : '') + '">' + (x.w ? '✓ Chores &amp; school' : '○ Chores &amp; school') + '</div>' +
         hintHtml + '</button>';
     }).join('');
     document.querySelectorAll('.tile').forEach(b => b.onclick = () => openSheet(+b.dataset.c));
@@ -200,7 +231,10 @@ if (typeof document !== 'undefined') {
     $('sheetDay').textContent = (viewKey === todayKey() ? 'Today' : prettyDay(viewKey));
     $('cntS').textContent = x.s; $('cntY').textContent = x.y; $('cntR').textContent = x.r;
     $('cntB').textContent = x.b;
-    const hs = hintsFor(idx, c, viewKey);
+    $('btnW').classList.toggle('on', x.w > 0);
+    $('wMark').textContent = x.w > 0 ? '✓' : '○';
+    const cn = cleanNote(idx, c, viewKey);
+    const hs = hintsFor(idx, c, viewKey).concat(cn ? [cn] : []);
     $('sheetStatus').innerHTML = '<b>Demerits: ' + net(x) + '</b>' +
       (hs.length ? ' – ' + hs.map(h => '<span class="hint ' + h[0] + '">' + esc(h[1]) + '</span>').join(' · ') : '');
     const es = dayEntries(c);
@@ -221,15 +255,17 @@ if (typeof document !== 'undefined') {
     let h = '<table class="wk"><thead><tr><th style="width:27%"></th>' + days.map((d, i) =>
       '<th><button class="daybtn" data-d="' + d + '">' + DOW[parseKey(d).getDay()] + '<small>' + parseKey(d).getDate() + '</small></button></th>').join('') +
       '</tr></thead><tbody>';
-    const tot = [];
+    const tot = [], start = startKey(state), today = todayKey();
     state.names.forEach((name, c) => {
-      const t = zero();
+      const t = Object.assign(zero(), { cl: 0 });
       h += '<tr><th class="nm" style="--accent:' + COLORS[c] + '">' + esc(name) + '</th>';
       days.forEach(d => {
-        const x = getDay(idx, c, d); t.s += x.s; t.y += x.y; t.r += x.r; t.b += x.b;
-        const any = x.s || x.y || x.r || x.b;
+        const x = getDay(idx, c, d), cl = cleanStar(idx, c, d, start, today);
+        const st = starsEarned(x, cl);
+        t.s += st; t.y += x.y; t.r += x.r; t.b += x.b; t.w += x.w; if (cl) t.cl++;
+        const any = st || x.y || x.r || x.b;
         h += '<td class="' + (net(x) >= 2 ? 'warnc' : '') + '">' + (any
-          ? '<span class="ms">★' + x.s + '</span><span class="my">Y' + x.y + '</span><span class="mr">R' + x.r + '</span>'
+          ? '<span class="ms">★' + st + '</span><span class="my">Y' + x.y + '</span><span class="mr">R' + x.r + '</span>'
           : '<span class="none">–</span>') + '</td>';
       });
       h += '</tr>'; tot.push(t);
@@ -239,6 +275,7 @@ if (typeof document !== 'undefined') {
     $('weekTotals').innerHTML = state.names.map((name, c) => {
       const t = tot[c];
       return '<div class="trow" style="--accent:' + COLORS[c] + '"><b>' + esc(name) + '</b><span>★ ' + t.s +
+        ' <small>(' + t.cl + ' clean' + (t.w ? ', ' + t.w + ' chores' : '') + ')</small>' +
         ' · Y ' + t.y + ' · R ' + t.r + (t.b ? ' · spent ' + t.b : '') + '</span></div>';
     }).join('');
   }
@@ -247,6 +284,11 @@ if (typeof document !== 'undefined') {
     $('nameInputs').innerHTML = state.names.map((n, i) =>
       '<label>Child ' + (i + 1) + '<input type="text" data-i="' + i + '" value="' + esc(n) + '" maxlength="20" autocomplete="off"></label>').join('');
     $('installBtn').hidden = !installEvt;
+    $('startDate').value = state.start || '';
+    const eff = startKey(state);
+    $('startNote').textContent = eff
+      ? 'Currently counting clean-day stars from ' + prettyDay(eff) + (state.start ? '.' : ' (your first logged day).')
+      : 'Counting starts from the first day you log something.';
   }
 
   function renderAll() {
@@ -294,7 +336,15 @@ if (typeof document !== 'undefined') {
       if (!confirm('Record 1 star spent to buy back a demerit for ' + state.names[sheetChild] + '?')) return;
       addEntry(sheetChild, 'b'); toast('1 ★ spent');
     };
+    $('btnW').onclick = () => {          // chores & schoolwork star: once per child per day, tap again to remove
+      const c = sheetChild, ex = state.log.find(e => e.c === c && e.k === 'w' && dayKey(e.t) === viewKey);
+      if (ex) { removeEntry(ex.id); toast(state.names[c] + '  chores star removed'); }
+      else { addEntry(c, 'w'); toast(state.names[c] + '  +1 ★ chores & school'); }
+    };
     $('btnUndo').onclick = () => undoLast(sheetChild);
+    $('startDate').onchange = ev => {
+      state.start = ev.target.value || null; save(); renderMore(); renderAll(); toast('Start date saved');
+    };
     $('btnDone').onclick = closeSheet;
     $('backdrop').onclick = closeSheet;
 
@@ -324,7 +374,7 @@ if (typeof document !== 'undefined') {
           const s = JSON.parse(rd.result);
           if (!validState(s)) throw new Error('bad');
           if (!confirm('Replace everything in the app with this backup (' + s.log.length + ' entries)?')) return;
-          state = { names: s.names, named: true, log: s.log }; save(); renderAll(); renderMore(); toast('Backup restored');
+          state = { names: s.names, named: true, log: s.log, start: s.start || null }; save(); renderAll(); renderMore(); toast('Backup restored');
         } catch (e) { alert('That file is not a valid backup.'); }
       };
       rd.readAsText(f); ev.target.value = '';
@@ -332,7 +382,7 @@ if (typeof document !== 'undefined') {
     $('wipe').onclick = () => {
       if (confirm('Delete ALL entries? This cannot be undone. (Names are kept.)') &&
           confirm('Really delete everything? Tip: tap Backup first.')) {
-        state.log = []; save(); renderAll(); toast('All entries deleted');
+        state.log = []; state.start = null; save(); renderAll(); renderMore(); toast('All entries deleted');
       }
     };
     $('installBtn').onclick = async () => {

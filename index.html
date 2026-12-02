@@ -62,6 +62,11 @@
   .act .big { font-size:34px; line-height:1; }
   .act .cnt { position:absolute; top:6px; right:8px; min-width:26px; padding:1px 7px; border-radius:99px; background:rgba(0,0,0,.16); font-size:15px; }
   #btnS { background:var(--gold); color:#2B2100; } #btnY { background:var(--yellow); color:#2B2800; } #btnR { background:var(--red); color:#fff; }
+  .chorebtn { display:block; width:100%; margin-top:10px; min-height:56px; border:2px solid #2E8B57; background:#fff; color:#1B6B35; border-radius:14px; font-weight:800; font-size:16px; padding:6px 10px; }
+  .chorebtn small { font-weight:600; opacity:.8; }
+  .chorebtn.on { background:#D6F0DE; }
+  .chorebtn:active { transform:translateY(2px); }
+  .chore { font-size:12.5px; color:#8793A3; margin-top:3px; font-weight:600; } .chore.done { color:var(--ok); font-weight:800; }
   .row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
   .sec { border:2px solid var(--line); background:#fff; border-radius:12px; min-height:48px; font-weight:700; }
   #btnDone { width:100%; margin-top:12px; min-height:52px; border:0; border-radius:12px; background:var(--navy); color:#fff; font-weight:800; font-size:17px; }
@@ -70,7 +75,7 @@
   #entries li { display:flex; align-items:center; gap:10px; padding:6px 2px; border-bottom:1px solid var(--line); }
   #entries .tm { margin-left:auto; color:var(--mute); font-size:14px; }
   #entries .empty { color:var(--mute); border:0; }
-  .dot { width:14px; height:14px; border-radius:50%; } .dot.s { background:var(--gold); } .dot.y { background:var(--yellow); outline:1px solid #B8A400; } .dot.r { background:var(--red); } .dot.b { background:#7B5BC0; }
+  .dot { width:14px; height:14px; border-radius:50%; } .dot.s { background:var(--gold); } .dot.y { background:var(--yellow); outline:1px solid #B8A400; } .dot.r { background:var(--red); } .dot.b { background:#7B5BC0; } .dot.w { background:#2E8B57; }
   .del { width:40px; height:36px; border:0; background:#F0F2F5; border-radius:8px; font-size:20px; }
 
   /* week */
@@ -93,7 +98,7 @@
   .card h2 { margin:0 0 8px; font-size:16px; }
   .card p { margin:0 0 10px; color:var(--mute); font-size:14px; }
   label { display:block; font-size:13px; color:var(--mute); margin-bottom:8px; }
-  input[type=text] { display:block; width:100%; font:inherit; font-size:17px; padding:10px; margin-top:3px; border:2px solid var(--line); border-radius:10px; user-select:text; -webkit-user-select:text; }
+  input[type=text], input[type=date] { display:block; width:100%; font:inherit; font-size:17px; padding:10px; margin-top:3px; border:2px solid var(--line); border-radius:10px; user-select:text; -webkit-user-select:text; }
   .btn { display:block; width:100%; min-height:48px; margin-top:8px; border:0; border-radius:12px; background:var(--navy); color:#fff; font-weight:700; }
   .btn.alt { background:#E8EEF5; color:var(--navy); } .btn.danger { background:#FBE3E3; color:var(--bad); }
   input[type=file] { margin-top:8px; font-size:14px; }
@@ -145,8 +150,14 @@
         <button class="btn" id="saveNames">Save names</button>
       </div>
       <div class="card">
+        <h2>Clean-day stars</h2>
+        <p>A finished day with no yellows or reds earns 1 star automatically. Set the first day of the cycle so earlier days don't count.</p>
+        <label>Count from<input type="date" id="startDate"></label>
+        <p id="startNote" style="margin:0"></p>
+      </div>
+      <div class="card">
         <h2>Export for Excel</h2>
-        <p>The week CSV has one row per child per day: stars, yellows, reds, stars spent, net demerits.</p>
+        <p>The week CSV has one row per child per day. <b>Stars</b> includes taps and the chores star. The clean-day star is a separate last column, because the Excel tracker adds that one itself when you mark a day Done.</p>
         <button class="btn" id="exportWeek">Download week (selected on Week tab)</button>
         <button class="btn alt" id="exportAll">Download daily summary, all dates</button>
         <button class="btn alt" id="exportLog">Download full log with times</button>
@@ -177,6 +188,7 @@
       <button class="act" id="btnY"><span class="cnt" id="cntY">0</span><span class="big">&#9632;</span>Yellow</button>
       <button class="act" id="btnR"><span class="cnt" id="cntR">0</span><span class="big">&#9632;</span>Red</button>
     </div>
+    <button class="chorebtn" id="btnW"><span id="wMark">&#9675;</span> Chores &amp; schoolwork done on time <small>(+1 &#9733;, once a day)</small></button>
     <div class="row2">
       <button class="sec" id="btnB">Stars spent: <span id="cntB">0</span> (+1)</button>
       <button class="sec" id="btnUndo">Undo last</button>
